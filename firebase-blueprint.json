@@ -1,0 +1,223 @@
+{
+  "entities": {
+    "VirtualNumber": {
+      "title": "VirtualNumber",
+      "description": "A Zuno Connect virtual phone number listed for sale on SEAL.",
+      "type": "object",
+      "properties": {
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "description": "Formatted Zuno virtual phone number"
+        },
+        "country": {
+          "type": "string",
+          "enum": ["USA", "UK", "Germany", "Netherlands"],
+          "description": "Country category of the virtual number"
+        },
+        "priceNgn": {
+          "type": "number",
+          "description": "Price in Nigerian Naira (NGN)"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["available", "reserved", "sold"],
+          "description": "Current availability status"
+        },
+        "zunoHandle": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Public Zuno Connect account label"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 140,
+          "description": "Brief listing note for buyers"
+        },
+        "reservedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "UID of buyer who reserved or purchased the number, empty if available"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "phoneNumber",
+        "country",
+        "priceNgn",
+        "status",
+        "zunoHandle",
+        "notes",
+        "reservedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Confirmed purchase record for a Zuno virtual number.",
+      "type": "object",
+      "properties": {
+        "numberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the purchased VirtualNumber document"
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "description": "Snapshot of purchased phone number"
+        },
+        "country": {
+          "type": "string",
+          "enum": ["USA", "UK", "Germany", "Netherlands"],
+          "description": "Snapshot of number country"
+        },
+        "priceNgn": {
+          "type": "number",
+          "description": "Purchase price in NGN verified against inventory"
+        },
+        "buyerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Authenticated buyer UID"
+        },
+        "buyerEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified buyer email address"
+        },
+        "buyerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Buyer display name or username for order receipt"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Bank Transfer", "Card", "Wallet"],
+          "description": "Selected payment method"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["confirmed", "fulfilled", "cancelled"],
+          "description": "Order fulfillment status"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server order timestamp"
+        }
+      },
+      "required": [
+        "numberId",
+        "phoneNumber",
+        "country",
+        "priceNgn",
+        "buyerUid",
+        "buyerEmail",
+        "buyerName",
+        "paymentMethod",
+        "status",
+        "createdAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered buyer profile storing username, email, and country/region.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "User chosen display username"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified account email"
+        },
+        "country": {
+          "type": "string",
+          "enum": ["USA", "UK", "Germany", "Netherlands", "Nigeria", "Other"],
+          "description": "User country or region"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "username", "email", "country", "createdAt", "updatedAt"]
+    },
+    "AdminProfile": {
+      "title": "AdminProfile",
+      "description": "Authorized SEAL seller/admin record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified admin email"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "description": "Fixed admin role"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/numbers/{numberId}": {
+      "schema": { "$ref": "#/entities/VirtualNumber" },
+      "description": "Public catalog of Zuno Connect virtual numbers across USA, UK, Germany, and Netherlands."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private buyer purchase orders linked atomically to sold virtual numbers."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles storing username and country/region."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminProfile" },
+      "description": "Admin role directory restricted to verified bootstrap admin accounts."
+    }
+  }
+}

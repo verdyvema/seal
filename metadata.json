@@ -1,0 +1,6 @@
+{
+  "name": "SEAL",
+  "description": "Marketplace for buying and selling verified Zuno Connect virtual numbers across the USA, UK, Germany, and the Netherlands.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,207 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'verdyvema@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidNumber(data) {
+      return data.keys().hasAll([
+          'phoneNumber', 'country', 'priceNgn', 'status',
+          'zunoHandle', 'notes', 'reservedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'phoneNumber', 'country', 'priceNgn', 'status',
+          'zunoHandle', 'notes', 'reservedByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 32
+        && data.country in ['USA', 'UK', 'Germany', 'Netherlands']
+        && (data.priceNgn is int || data.priceNgn is float) && data.priceNgn >= 1 && data.priceNgn <= 1000000
+        && data.status in ['available', 'reserved', 'sold']
+        && data.zunoHandle is string && data.zunoHandle.size() <= 64
+        && data.notes is string && data.notes.size() <= 140
+        && data.reservedByUid is string && data.reservedByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'numberId', 'phoneNumber', 'country', 'priceNgn',
+          'buyerUid', 'buyerEmail', 'buyerName', 'paymentMethod', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'numberId', 'phoneNumber', 'country', 'priceNgn',
+          'buyerUid', 'buyerEmail', 'buyerName', 'paymentMethod', 'status', 'createdAt'
+        ])
+        && isValidId(data.numberId)
+        && data.phoneNumber is string && data.phoneNumber.size() >= 6 && data.phoneNumber.size() <= 32
+        && data.country in ['USA', 'UK', 'Germany', 'Netherlands']
+        && (data.priceNgn is int || data.priceNgn is float) && data.priceNgn >= 1 && data.priceNgn <= 1000000
+        && data.buyerUid is string && data.buyerUid == request.auth.uid && data.buyerUid.size() <= 128
+        && data.buyerEmail is string && data.buyerEmail.size() >= 3 && data.buyerEmail.size() <= 160
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
+        && data.paymentMethod in ['Bank Transfer', 'Card', 'Wallet']
+        && data.status in ['confirmed', 'fulfilled', 'cancelled']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'username', 'email', 'country', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'username', 'email', 'country', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && data.uid == request.auth.uid && data.uid.size() <= 128
+        && data.username is string && data.username.size() >= 2 && data.username.size() <= 40
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.country in ['USA', 'UK', 'Germany', 'Netherlands', 'Nigeria', 'Other']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminProfile(data, adminId) {
+      return data.keys().hasAll(['email', 'role', 'createdAt'])
+        && data.keys().hasOnly(['email', 'role', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role == 'admin'
+        && data.createdAt is timestamp
+        && adminId == request.auth.uid;
+    }
+
+    // --- Collection: /numbers/{numberId} ---
+    match /numbers/{numberId} {
+      // Public catalog contains only virtual number inventory (no PII)
+      allow get: if isValidId(numberId);
+      allow list: if resource.data.status in ['available', 'reserved', 'sold'];
+
+      allow create: if isAdmin()
+        && isValidId(numberId)
+        && isValidNumber(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(numberId)
+        && isValidNumber(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            // Action: Buyer atomic purchase of an available number
+            existing().status == 'available'
+            && incoming().status == 'sold'
+            && incoming().reservedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reservedByUid', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(numberId);
+    }
+
+    // --- Collection: /orders/{orderId} ---
+    match /orders/{orderId} {
+      // PII isolated strictly to owning buyer or admin
+      allow get: if isVerifiedUser()
+        && isValidId(orderId)
+        && (existing().buyerUid == request.auth.uid || isAdmin());
+
+      // No get()/exists() in allow list queries
+      allow list: if isVerifiedUser()
+        && (resource.data.buyerUid == request.auth.uid || isBootstrapAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().status == 'confirmed'
+        && exists(/databases/$(database)/documents/numbers/$(incoming().numberId))
+        && get(/databases/$(database)/documents/numbers/$(incoming().numberId)).data.status == 'available'
+        && get(/databases/$(database)/documents/numbers/$(incoming().numberId)).data.priceNgn == incoming().priceNgn
+        && get(/databases/$(database)/documents/numbers/$(incoming().numberId)).data.country == incoming().country
+        && get(/databases/$(database)/documents/numbers/$(incoming().numberId)).data.phoneNumber == incoming().phoneNumber
+        && getAfter(/databases/$(database)/documents/numbers/$(incoming().numberId)).data.status == 'sold'
+        && getAfter(/databases/$(database)/documents/numbers/$(incoming().numberId)).data.reservedByUid == request.auth.uid;
+
+      allow update: if isAdmin()
+        && isValidId(orderId)
+        && isValidOrder(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().buyerUid == existing().buyerUid
+        && incoming().numberId == existing().numberId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // --- Collection: /users/{userId} ---
+    match /users/{userId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && (userId == request.auth.uid || isAdmin());
+
+      allow list: if isVerifiedUser() && isBootstrapAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['username', 'country', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: /admins/{adminId} ---
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && (adminId == request.auth.uid || isBootstrapAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create: if isBootstrapAdmin()
+        && isValidId(adminId)
+        && isValidAdminProfile(incoming(), adminId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isBootstrapAdmin() && isValidId(adminId);
+    }
+  }
+}
